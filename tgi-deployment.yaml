@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tgi-deployment
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tgi-server
+  template:
+    metadata:
+      labels:
+        app: tgi-server
+        hf.co/model: google--gemma-2-2b-it
+        hf.co/task: text-generation
+    spec:
+      containers:
+        - name: tgi-container
+          image: us-docker.pkg.dev/deeplearning-platform-release/gcr.io/huggingface-text-generation-inference-cu124.2-3.ubuntu2204.py311
+          resources:
+            limits:
+              cpu: 4
+              memory: "8Gi"
+              nvidia.com/gpu: 1
+            requests:
+              cpu: 2
+              memory: "4Gi"
+              nvidia.com/gpu: 1
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+              scheme: HTTP
+            # This is your fix: wait 5 minutes before the first check
+            initialDelaySeconds: 300
+            # Give it plenty of time (10 minutes) to start
+            failureThreshold: 600
+            periodSeconds: 1
+          
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+              scheme: HTTP
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+            successThreshold: 1
+            failureThreshold: 3
+            
+          livenessProbe:
+            # This probe checks if the pod is frozen and needs to be killed
+            httpGet:
+              path: /health
+              port: 8080
+              scheme: HTTP
+            # Start checking 2 minutes *after* it's ready
+            initialDelaySeconds: 120
+            # Check only every 30 seconds
+            periodSeconds: 30
+            # Give it 10s to respond
+            timeoutSeconds: 10
+            # Kill the pod only if it fails 5 times in a row
+            failureThreshold: 5
+            successThreshold: 1
+          env:
+            - name: MODEL_ID
+              value: google/gemma-2-2b-it
+            - name: LORA_ADAPTERS
+              value: google-cloud-partnership/gemma-2-2b-it-lora-magicoder,google-cloud-partnership/gemma-2-2b-it-lora-sql
+            - name: NUM_SHARD
+              value: "1"
+            - name: PORT
+              value: "8080"
+            - name: HUGGING_FACE_HUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hf-secret
+                  key: hf_token
+          volumeMounts:
+            - mountPath: /dev/shm
+              name: dshm
+            - mountPath: /tmp
+              name: tmp
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi
+        - name: tmp
+          emptyDir: {}
+      nodeSelector:
+        cloud.google.com/gke-accelerator: nvidia-l4
